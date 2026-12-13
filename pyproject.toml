@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "completion-window-offline"
+version = "0.3.0"
+description = "Pick an OpenAI background completion window (soonest, 2h, 8h) from a deadline, offline."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+
+[project.scripts]
+completion-window = "completion_window:main"
+
+[tool.setuptools]
+py-modules = ["completion_window"]

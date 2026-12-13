@@ -1,0 +1,9 @@
+[
+  {"minutes": 60, "stream": false, "expected": "soonest"},
+  {"minutes": 134, "stream": false, "expected": "soonest"},
+  {"minutes": 135, "stream": false, "expected": "2h"},
+  {"minutes": 494, "stream": false, "expected": "2h"},
+  {"minutes": 495, "stream": false, "expected": "8h"},
+  {"minutes": 540, "stream": true, "expected": "soonest"},
+  {"minutes": 0, "stream": false, "expected": "rejected"}
+]
