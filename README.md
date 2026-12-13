@@ -1,4 +1,10 @@
-# Pick an OpenAI background completion window from a deadline
+# Which OpenAI request fits your deadline?
+
+Enter the minutes you have left. This offline calculator suggests a processing window and shows the settings to use. It never sends a request or needs an API key.
+
+[![495 minutes — Time left → 15 minutes — Set aside → 8 hours — Target window](docs/guide/steps.svg)](docs/guide/README.md)
+
+With 495 minutes left, the tool picks an eight-hour target and leaves 15 minutes to spare. A request can still finish late.
 
 ## Quickstart
 
@@ -7,8 +13,6 @@ python completion_window.py choose 495
 python -m unittest
 ```
 
-
-OpenAI's background mode lets a Responses API request trade speed for price: a `2h` completion window costs 30% less than Standard on model tokens, and `8h` costs 40% less. This command-line tool takes the minutes left before your own deadline and tells you which window to ask for, plus the exact request fields to send. It runs offline and makes no API calls.
 
 ```powershell
 python -B completion_window.py choose 540 --stream
