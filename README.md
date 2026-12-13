@@ -1,24 +1,47 @@
 # Which OpenAI request fits your deadline?
 
-Enter the minutes you have left. This offline calculator suggests a processing window and shows the settings to use. It never sends a request or needs an API key.
+If your answer can wait, you may pay less for the same model. Enter your deadline to see the target, estimated cost and request settings.
+
+**Try it in your browser.** On GitHub, choose **Code → Download ZIP**. Extract the folder and double-click **[index.html](index.html)**. GitHub’s file view shows the source. Open the downloaded file to use the calculator. No Python, account or API key required.
+
+1. Start with **495 minutes**. The eight-hour target leaves 15 minutes for your own work.
+2. Change it to **494**. Now only the two-hour target leaves that margin.
+3. Turn on streaming. The calculator drops the discount because you want the answer as it arrives.
+
+The calculator runs offline. It never sends your input. You decide whether to make a paid request. OpenAI can miss a target.
 
 [![495 minutes — Time left → 15 minutes — Set aside → 8 hours — Target window](docs/guide/steps.svg)](docs/guide/README.md)
 
-With 495 minutes left, the tool picks an eight-hour target and leaves 15 minutes to spare. A request can still finish late.
+## What would the request cost?
 
-## Quickstart
+The calculator starts with 10,000 input and 2,000 output tokens on GPT-6.2 Sol. Tokens are the small pieces of text the model reads or generates. Standard rates are $2 per million input tokens and $10 per million output tokens.
+
+| Processing choice | Estimated cost in USD |
+|---|---:|
+| Standard, no window discount | $0.040 |
+| Two-hour target, 30% off | $0.028 |
+| Eight-hour target, 40% off | $0.024 |
+
+These are estimates for one eligible, short-context request with uncached text. Tool charges, cache writes, storage and regional surcharges are excluded. Choose any of the five eligible models in the browser. The [GPT-6.2 Astra model page](https://developers.openai.com/api/docs/models/gpt-6.2-astra) lists its separate rates.
+
+[OpenAI pricing](https://developers.openai.com/api/docs/pricing/) and [background processing](https://developers.openai.com/api/docs/guides/background#use-discounted-completion-windows) checked December 13, 2026. The calculator uses saved rates. Check the current price and model access before spending money.
+
+## Use the command line
+
+Open a terminal in the extracted folder. Use Python 3.9 or later. No packages are required. On macOS or Linux, use `python3` if needed.
 
 ```sh
 python completion_window.py choose 495
+python completion_window.py choose 540 --stream
+python completion_window.py fixtures fixtures.json
 python -m unittest
 ```
 
+The first command prints `"choice": "8h"`. The second prints `"choice": "soonest"`. The fixture check should show seven matches. The unit tests should finish with `OK`.
 
-```powershell
-python -B completion_window.py choose 540 --stream
-python -B completion_window.py fixtures fixtures.json
-pip install .   # then: completion-window choose 495
-```
+To install a shortcut in an active virtual environment, run `python -m pip install .` from this folder. This may download build tools. Then use `completion-window choose 495` from any directory.
+
+### Read the result
 
 `choose 495` prints:
 
@@ -45,27 +68,16 @@ pip install .   # then: completion-window choose 495
 
 Merge `request` into your `POST /v1/responses` body. When the choice is `soonest`, `request` is null: send the request as you normally would. `warning` repeats the main caveat so a script that reads the JSON sees it too.
 
-Give a clock time instead of minutes with `--by`, which needs a UTC offset:
+For a deadline by the clock, include your UTC offset. This PowerShell example sets a deadline nine hours from now. The tool rounds down to whole minutes.
 
 ```powershell
-python -B completion_window.py choose --by 2026-12-10T09:00-05:00
+$deadline = [DateTimeOffset]::Now.AddHours(9).ToString('yyyy-MM-ddTHH:mm:sszzz')
+python completion_window.py choose --by $deadline
 ```
 
-## What the discount is worth
+## Optional paid experiment
 
-Prices from [OpenAI's pricing page](https://developers.openai.com/api/docs/pricing), checked 2026-12-09. GPT-6.2 Sol at Standard is $2.00 per 1M input tokens and $10.00 per 1M output tokens. A job with 10M input and 2M output tokens costs:
-
-| Window | Cost |
-|---|---:|
-| `soonest` (Standard) | $40.00 |
-| `2h` (30% below Standard) | $28.00 |
-| `8h` (40% below Standard) | $24.00 |
-
-Prices change; check the page before you rely on these numbers.
-
-## Measure it yourself
-
-[`examples/live_run.py`](examples/live_run.py) sends one real, tiny request with the window the tool picks, polls until it finishes, and appends the requested window, the elapsed minutes and the reported token usage to `runs.jsonl`. It needs `OPENAI_API_KEY` and costs money. One measured run ([`examples/sample-run.jsonl`](examples/sample-run.jsonl)): `gpt-6-luna`, `8h` window, a 14-token prompt, created 2026-12-10 07:48 UTC. It completed 120.6 minutes after the API created it, inside the 480-minute window, using 32 tokens in total. The script polls every 60 seconds, so the finish time is accurate to about a minute. One run shows the mechanics work; it says nothing about typical queue times.
+[`examples/live_run.py`](examples/live_run.py) sends one real, tiny request with the window the tool picks, polls until it finishes, and appends the requested window, the elapsed minutes and the reported token usage to `runs.jsonl`. It needs `OPENAI_API_KEY` and costs money. One measured run ([`examples/sample-run.jsonl`](examples/sample-run.jsonl)): `gpt-6-luna`, `8h` window, 14 input tokens, created 2026-12-10 07:48 UTC. It completed 120.6 minutes after the API created it, inside the 480-minute window, using 32 tokens in total. The script checked once a minute and recorded when it first saw completion. One run shows the mechanics work; it says nothing about typical queue times.
 
 ## How it chooses
 
@@ -83,23 +95,16 @@ It picks the widest window that still leaves **15 minutes of buffer** before you
 
 With streaming off, any deadline of 495 minutes or more gets `8h`, because that is the widest window. With streaming on, the tool always picks `soonest`, because the discounted windows don't stream.
 
-## What OpenAI documents, and what this does not cover
+## Before using a real request
 
-From the [background guide](https://developers.openai.com/api/docs/guides/background#use-discounted-completion-windows), checked 2026-12-09:
+[OpenAI’s background guide](https://developers.openai.com/api/docs/guides/background#use-discounted-completion-windows), checked December 13, 2026, lists GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna for the public beta.
 
-- `2h` and `8h` are in public beta on GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna. `soonest` is the default.
-- The API "targets completion within the selected window after it accepts the request." The page gives no completion guarantee and no lateness figure.
-- The discount needs Standard processing. This tool sets `service_tier` to `default`; with `auto`, a request qualifies only if the API selects Standard.
-- `2h` and `8h` requests share the Batch/Background rate limit with Batch API jobs.
-- "The completion target starts when the API accepts the initial request and applies to that response." Follow-up requests (tool calls, `continuation_id`) get the same discount, but the page states no target for them.
+- The completion target starts when OpenAI accepts the initial request. Follow-ups can qualify for a discount. Do not rely on the original target for them.
+- Use Standard processing. The tool sets `service_tier` to `default`. With `auto`, eligibility depends on which tier the API selects.
+- Discounted windows share queue limits with Batch jobs. Standard requests outside those windows cannot reuse their prompt cache entries.
+- Background processing temporarily retains response data, including with `store: false` or Zero Data Retention. Check the guide before sending any data.
 
-My reading, not OpenAI's wording: treat the window as a target that can be missed, which is one reason for the buffer. The clock starts when the API accepts the request, not when this tool runs. For a multi-step run, plan the deadline for the first response only; this tool plans one request. Other documented points that can change the advice:
-
-- "Standard requests outside the discounted completion windows can't reuse prompt cache entries created by `2h` or `8h` background requests, even when the prompt is identical." A cache-heavy workload can lose more than the discount saves.
-- "Background mode temporarily stores response data even when you set `store` to `false` or use Zero Data Retention."
-- `2h` and `8h` requests count input tokens against the Batch/Background limit at submission.
-
-It does not check account eligibility, model support, queue times or actual cost.
+The calculator cannot check your access, actual usage, queue time or final bill.
 
 ## Exit codes
 

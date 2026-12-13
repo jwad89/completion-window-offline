@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Which completion window fits?</title>
+<style>
+@font-face{font-family:Inter;src:url("docs/guide/Inter.woff2");font-weight:100 900;font-display:swap}
+*{box-sizing:border-box}
+body{margin:0;color:#172723;background:#f7f8f4;font:16px/1.5 Inter,Arial,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:980px;margin:auto;padding:5vh 28px}
+header,footer,.row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px 18px}
+header{border-bottom:1px solid #b5c8c1;padding-bottom:14px;font-size:14px}
+header strong{font-size:16px}
+header span:before{content:"";display:inline-block;background:#007350;width:.6em;height:.6em;border-radius:50%;margin-right:6px}
+h1{font-size:clamp(32px,5vw,48px);letter-spacing:-.055em;line-height:1.06;margin:32px 0 10px}
+p{margin:8px 0 18px}
+section{display:grid;grid-template-columns:42% 58%;margin:28px 0 18px;border:1px solid #cad6d1;border-radius:16px;background:white;overflow:hidden}
+.inputs,article{padding:28px;min-width:0}
+label,summary{display:block;font-weight:600;font-size:15px}
+summary{display:list-item;cursor:pointer}
+small,footer,.hint{color:#455d56;font-size:14px}
+input,select{font:inherit;color:inherit;accent-color:#00674a}
+input:not([type=checkbox]),select{width:100%;border:1px solid #839e94;border-radius:7px;background:white;padding:10px 12px;margin:6px 0 16px}
+input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #cf6400;outline-offset:2px}
+#minutes{font-size:24px;font-weight:600}
+.toggle{display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:18px;font-weight:450}
+input[type=checkbox]{width:18px;height:18px;margin:0}
+.tokens{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+article{background:#123d35;color:white}
+article .hint,article small{color:#cae6dd}
+h2{font-size:32px;letter-spacing:-.03em;line-height:1.14;margin:5px 0 12px;color:#bcf6d3}
+#choice{font-family:monospace;font-size:15px;border:1px solid #72978c;border-radius:5px;padding:1px 7px}
+.price{font-size:28px;letter-spacing:-.03em;font-weight:600}
+.line{border-top:1px solid #51766c;padding-top:14px;margin-top:15px}
+pre{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;color:#cfffe6}
+a{color:#006447}
+footer{align-items:start}
+@media(max-width:735px){main{padding:20px 14px}section{grid-template-columns:100%;margin-top:16px}article,.inputs{padding:18px}h1{margin-top:20px}.inputs p{margin-bottom:0}h2{font-size:27px}header{font-size:13px}.tokens{gap:8px}}
+</style>
+<main>
+<header><strong>Completion window</strong><span>Offline · No API key</span></header>
+<h1>How long can you wait?</h1>
+<p>See which OpenAI processing window fits your deadline. Nothing gets sent.</p>
+<noscript>Enable JavaScript or use the Python command in the README.</noscript>
+<section>
+<div class="inputs">
+<label for="minutes">Minutes until your deadline</label>
+<input id="minutes" inputmode="numeric" value="495" autocomplete="off">
+<label class="toggle"><input type="checkbox" id="stream">I need the answer as it streams</label>
+<label for="model">Model for the estimate</label>
+<select id="model">
+<option value="gpt-6.3-astra">GPT-6.3 Astra</option>
+<option value="gpt-6.2-astra">GPT-6.2 Astra</option>
+<option value="gpt-6.2-sol" selected>GPT-6.2 Sol</option>
+<option value="gpt-6.1-terra">GPT-6.1 Terra</option>
+<option value="gpt-6-luna">GPT-6 Luna</option>
+</select>
+<div class="tokens">
+<label>Input tokens<input id="input" inputmode="numeric" value="10000"></label>
+<label>Output tokens<input id="output" inputmode="numeric" value="2000"></label>
+</div>
+<small id="rates"></small>
+</div>
+<article aria-live="polite">
+<p id="error" role="alert" hidden></p>
+<div id="result" hidden>
+<div class="row"><small>Suggested setting</small><span id="choice"></span></div>
+<h2 id="title"></h2>
+<p id="reason"></p>
+<div class="row line"><span>Estimated token cost</span><span class="price" id="cost"></span></div>
+<div class="hint" id="saving"></div>
+<details class="line" open>
+<summary>Request settings</summary>
+<pre id="fields"></pre>
+<small id="usage"></small>
+</details>
+</div>
+</article>
+</section>
+<footer><span>Standard · Short context · USD · Dec 13, 2026</span><span><a href="https://developers.openai.com/api/docs/pricing/">Check prices</a> · <a href="https://developers.openai.com/api/docs/models/gpt-6.2-astra">6.2 Astra</a> · <a href="https://developers.openai.com/api/docs/guides/background">Check eligibility</a></span></footer>
+<p class="hint">Use uncached text tokens for a single request. Estimates exclude tools, storage and surcharges. The 15-minute margin is a local rule. OpenAI targets the first response after acceptance. It can arrive late.</p>
+</main>
+<script>
+"use strict";
+const rates = {
+  "gpt-6.3-astra": [8, 40], "gpt-6.2-astra": [8, 40], "gpt-6.2-sol": [2, 10],
+  "gpt-6.1-terra": [1, 5], "gpt-6-luna": [0.1, 0.5]
+};
+const el = id => document.getElementById(id);
+const show = (id, value) => { el(id).textContent = value; };
+const usd = value => "$" + value.toLocaleString("en-US", {minimumFractionDigits:2,maximumFractionDigits:8});
+function update() {
+  const [inRate,outRate] = rates[el("model").value];
+  show("rates", "Per million tokens: " + usd(inRate) + " in, " + usd(outRate) + " out.");
+  const [minutes,input,output] = ["minutes","input","output"].map(id => {
+    const value = el(id).value.trim();
+    return /^[0-9]+$/.test(value) && Number.isSafeInteger(+value) ? +value : NaN;
+  });
+  const problem = !minutes ? "Enter a positive whole number of minutes." :
+    !Number.isFinite(input + output) ? "Enter whole token counts of zero or more." : "";
+  el("error").hidden = !problem;
+  el("result").hidden = !!problem;
+  show("error",problem);
+  if (problem) return;
+  const stream = el("stream").checked;
+  const hours = stream ? 0 : minutes >= 495 ? 8 : minutes >= 135 ? 2 : 0;
+  const choice = hours ? hours + "h" : "soonest";
+  const discount = hours === 8 ? 40 : hours === 2 ? 30 : 0;
+  const standard = (input * inRate + output * outRate) / 1000000;
+  show("choice",choice);
+  show("title",hours ? hours + "-hour target" : "Use standard processing");
+  show("reason",hours ? "That leaves " + (minutes - hours * 60) + " minutes if OpenAI accepts it now and finishes at the target." :
+    stream ? "Discounted windows require streaming to be off." : "The shortest discount needs 120 minutes plus a 15-minute margin.");
+  show("cost",usd(standard * (100 - discount) / 100));
+  show("saving",discount ? discount + "% below the " + usd(standard) + " standard estimate." : "No window discount or completion target.");
+  const fields = hours ? {background:true,stream:false,service_tier:"default",background_options:{completion_window:choice}} : null;
+  show("fields",JSON.stringify(fields,null,2));
+  show("usage",hours ? "Merge these fields into an eligible Responses API request after checking rates and data storage." :
+    "Leave the request unchanged. Check the deadline yourself.");
+}
+document.addEventListener("input", update);
+document.addEventListener("change", update);
+update();
+</script>
+</html>

@@ -8,7 +8,7 @@ import sys
 
 BUFFER_MINUTES = 15
 DISCOUNTED_WINDOWS = (("8h", 480), ("2h", 120))
-# Model token discount below Standard, from OpenAI's background guide (checked 2026-12-09).
+# Model token discount below Standard, from OpenAI's background guide (checked 2026-12-13).
 DISCOUNT_PERCENT = {"8h": 40, "2h": 30}
 CHOICES = frozenset(("soonest", "rejected", *(name for name, _ in DISCOUNTED_WINDOWS)))
 
