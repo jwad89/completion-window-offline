@@ -8,7 +8,7 @@ import sys
 
 BUFFER_MINUTES = 15
 DISCOUNTED_WINDOWS = (("8h", 480), ("2h", 120))
-# Model token discount below Standard, from OpenAI's background guide (checked 2026-12-13).
+# Model token discount below Standard, from OpenAI's background guide (checked 2026-12-15).
 DISCOUNT_PERCENT = {"8h": 40, "2h": 30}
 CHOICES = frozenset(("soonest", "rejected", *(name for name, _ in DISCOUNTED_WINDOWS)))
 
@@ -45,12 +45,19 @@ def warning(choice):
     return None
 
 
+def _parse_iso(value):
+    """Parse an ISO 8601 timestamp, normalizing trailing Z for Python 3.9/3.10."""
+    if isinstance(value, str) and value.endswith(("Z", "z")):
+        value = value[:-1] + "+00:00"
+    return datetime.fromisoformat(value)
+
+
 def minutes_until(by, now=None):
     """Whole minutes from now until an ISO 8601 time that includes a UTC offset."""
-    deadline = datetime.fromisoformat(by)
+    deadline = _parse_iso(by)
     if deadline.tzinfo is None:
         raise ValueError("--by needs a UTC offset, for example 2026-12-10T09:00-05:00.")
-    now = datetime.now(timezone.utc) if now is None else datetime.fromisoformat(now)
+    now = datetime.now(timezone.utc) if now is None else _parse_iso(now)
     if now.tzinfo is None:
         raise ValueError("--now needs a UTC offset.")
     return int((deadline - now).total_seconds() // 60)
@@ -131,6 +138,8 @@ def main(argv=None):
                 minutes = minutes_until(args.by, args.now)
             except ValueError as error:
                 parser.error(str(error))
+            if minutes <= 0:
+                parser.error("--by must be in the future (at least 1 whole minute ahead).")
         elif args.minutes.isascii() and args.minutes.isdecimal():
             try:
                 minutes = int(args.minutes)

@@ -1,9 +1,15 @@
+import contextlib
+import importlib.util
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 
 ROOT = Path(__file__).resolve().parent
 CLI = ROOT / "completion_window.py"
@@ -74,12 +80,29 @@ class CompletionWindowTests(unittest.TestCase):
     def test_by_clock_time(self):
         now = "2026-12-10T00:00:00+00:00"
         for by, expected in (("2026-12-10T08:15:00+00:00", "8h"),
+                             ("2026-12-10T08:15:00Z", "8h"),
                              ("2026-12-10T03:14:59+00:00", "2h"),
+                             ("2026-12-10T02:15:00z", "2h"),
                              ("2026-12-09T22:00:00-05:00", "2h")):
             with self.subTest(by=by):
                 result = run("choose", "--by", by, "--now", now)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout)["choice"], expected)
+
+    def test_by_normalizes_trailing_z_for_python_39(self):
+        result = run("choose", "--by", "2026-12-10T08:15:00Z", "--now", "2026-12-10T00:00:00Z")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row = json.loads(result.stdout)
+        self.assertEqual((row["minutes"], row["choice"]), (495, "8h"))
+
+    def test_by_in_the_past_reports_clear_error(self):
+        now = "2026-12-10T00:00:00Z"
+        result = run("choose", "--by", "2026-12-09T23:00:00Z", "--now", now)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("--by", result.stderr)
+        self.assertIn("future", result.stderr)
+        self.assertNotIn("positive integer", result.stderr)
 
     def test_by_rejects_bad_input(self):
         now = "2026-12-10T00:00:00+00:00"
@@ -150,6 +173,98 @@ class CompletionWindowTests(unittest.TestCase):
         result = run("choose", str(minutes), *flags)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["choice"], expected)
+
+
+def _load_live_run():
+    spec = importlib.util.spec_from_file_location("live_run", ROOT / "examples" / "live_run.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class LiveRunTests(unittest.TestCase):
+    def test_poll_seconds_must_be_at_least_one(self):
+        for bad in ("0", "-5"):
+            with self.subTest(poll_seconds=bad):
+                result = subprocess.run(
+                    [sys.executable, "-I", "-B", str(ROOT / "examples" / "live_run.py"),
+                     "--minutes", "495", "--poll-seconds", bad],
+                    capture_output=True, text=True, encoding="utf-8",
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("--poll-seconds", result.stderr)
+
+    def test_response_id_persisted_before_poll_loop(self):
+        live_run = _load_live_run()
+        with tempfile.TemporaryDirectory() as folder:
+            log_path = Path(folder) / "runs.jsonl"
+            submitted_path = Path(folder) / "runs.submitted.jsonl"
+            stdout = io.StringIO()
+            with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), \
+                 mock.patch.object(
+                     live_run,
+                     "call",
+                     return_value={"id": "resp_test_123", "status": "queued", "created_at": 1700000000},
+                 ) as mock_call, \
+                 mock.patch.object(live_run.time, "sleep", side_effect=KeyboardInterrupt), \
+                 contextlib.redirect_stdout(stdout):
+                with self.assertRaises(KeyboardInterrupt):
+                    live_run.main(["--minutes", "495", "--log", str(log_path), "--poll-seconds", "1"])
+
+            self.assertEqual(mock_call.call_count, 1)
+            self.assertTrue(submitted_path.exists())
+            saved = json.loads(submitted_path.read_text(encoding="utf-8").strip())
+            printed = json.loads(stdout.getvalue().strip())
+            self.assertEqual(saved["response_id"], "resp_test_123")
+            self.assertEqual(saved["event"], "submitted")
+            self.assertEqual(printed["response_id"], "resp_test_123")
+
+    def test_call_retries_transient_http_error_then_succeeds(self):
+        live_run = _load_live_run()
+
+        class FakeReply(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        transient = urllib.error.HTTPError(
+            live_run.API, 503, "Service Unavailable", {}, io.BytesIO(b"")
+        )
+        ok = FakeReply(b'{"id": "resp_ok", "status": "completed"}')
+        with mock.patch.object(live_run.urllib.request, "urlopen", side_effect=[transient, ok]) as mock_open, \
+             mock.patch.object(live_run.time, "sleep") as mock_sleep:
+            result = live_run.call("GET", f"{live_run.API}/resp_ok", "test-key", retry_delay=0)
+        self.assertEqual(result["id"], "resp_ok")
+        self.assertEqual(mock_open.call_count, 2)
+        self.assertEqual(mock_sleep.call_count, 1)
+
+    def test_call_does_not_retry_client_error(self):
+        live_run = _load_live_run()
+        unauthorized = urllib.error.HTTPError(
+            live_run.API, 401, "Unauthorized", {}, io.BytesIO(b"")
+        )
+        with mock.patch.object(live_run.urllib.request, "urlopen", side_effect=unauthorized) as mock_open, \
+             mock.patch.object(live_run.time, "sleep") as mock_sleep:
+            with self.assertRaises(urllib.error.HTTPError):
+                live_run.call("GET", f"{live_run.API}/resp_bad", "test-key", retry_delay=0)
+        self.assertEqual(mock_open.call_count, 1)
+        self.assertEqual(mock_sleep.call_count, 0)
+
+    def test_call_exhausts_bounded_retries_on_network_error(self):
+        live_run = _load_live_run()
+        with mock.patch.object(
+                live_run.urllib.request,
+                "urlopen",
+                side_effect=urllib.error.URLError("temporary dns failure"),
+             ) as mock_open, \
+             mock.patch.object(live_run.time, "sleep") as mock_sleep:
+            with self.assertRaises(urllib.error.URLError):
+                live_run.call("GET", f"{live_run.API}/resp_net", "test-key", max_attempts=3, retry_delay=0)
+        self.assertEqual(mock_open.call_count, 3)
+        self.assertEqual(mock_sleep.call_count, 2)
 
 
 if __name__ == "__main__":

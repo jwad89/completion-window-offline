@@ -13,8 +13,10 @@ import argparse
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 import time
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -22,14 +24,24 @@ from completion_window import trace  # noqa: E402
 
 API = "https://api.openai.com/v1/responses"
 TERMINAL = {"completed", "failed", "cancelled", "incomplete"}
+RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
 
 
-def call(method, url, key, body=None):
+def call(method, url, key, body=None, *, max_attempts=3, retry_delay=2.0):
     data = None if body is None else json.dumps(body).encode()
-    request = urllib.request.Request(url, data=data, method=method, headers={
-        "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=60) as reply:
-        return json.load(reply)
+    for attempt in range(1, max_attempts + 1):
+        request = urllib.request.Request(url, data=data, method=method, headers={
+            "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as reply:
+                return json.load(reply)
+        except urllib.error.HTTPError as error:
+            if error.code not in RETRYABLE_STATUS or attempt == max_attempts:
+                raise
+        except (urllib.error.URLError, TimeoutError, socket.timeout):
+            if attempt == max_attempts:
+                raise
+        time.sleep(retry_delay * (2 ** (attempt - 1)))
 
 
 def main(argv=None):
@@ -40,6 +52,8 @@ def main(argv=None):
     parser.add_argument("--log", type=Path, default=Path("runs.jsonl"))
     parser.add_argument("--poll-seconds", type=int, default=60)
     args = parser.parse_args(argv)
+    if args.poll_seconds < 1:
+        parser.error("--poll-seconds must be at least 1.")
     key = os.environ.get("OPENAI_API_KEY")
     if not key:
         parser.error("Set OPENAI_API_KEY first.")
@@ -49,14 +63,31 @@ def main(argv=None):
     body = {"model": args.model, "input": args.prompt, **plan["request"]}
     submitted = time.time()
     response = call("POST", API, key, body)
+    response_id = response.get("id")
+    if not response_id:
+        raise RuntimeError("API response did not include an id.")
+    submission = {
+        "event": "submitted",
+        "response_id": response_id,
+        "model": args.model,
+        "window": plan["choice"],
+        "window_minutes": plan["window_minutes"],
+        "status": response.get("status"),
+        "created_at": response.get("created_at") or submitted,
+    }
+    submission_log = args.log.with_suffix(".submitted.jsonl")
+    with submission_log.open("a", encoding="utf-8") as log:
+        log.write(json.dumps(submission) + "\n")
+    print(json.dumps(submission), flush=True)
     limit = submitted + (plan["window_minutes"] + 60) * 60
     while response.get("status") not in TERMINAL and time.time() < limit:
         time.sleep(args.poll_seconds)
-        response = call("GET", f"{API}/{response['id']}", key)
+        response = call("GET", f"{API}/{response_id}", key)
     seen = time.time()
     created = response.get("created_at") or submitted
     elapsed = (seen - created) / 60 if response.get("status") in TERMINAL else None
     record = {
+        "response_id": response_id,
         "model": args.model,
         "window": plan["choice"],
         "window_minutes": plan["window_minutes"],
